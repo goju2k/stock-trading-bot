@@ -165,6 +165,9 @@ model Order {
   // 조건이 무의미해진다"는 가설을 매수 시점 값이 없어서 검증할 수 없었던 게 계기 - 필드를
   // 골라 담지 않고 원본을 통째로 남겨서 나중에 어떤 필드든 꺼내 볼 수 있게 한다.
   scanSnapshot      Json?
+  // 매수 판단 순간의 호가 잔량·체결강도 스냅샷(2026-12-13, 회고용, trading/entry-market.ts) - 급등 판별에
+  // 쓸 수 있는지 보려고 쌓는다. KIS가 과거 값을 주지 않아 지금부터 모아야 검증할 수 있다. 조회 실패면 null.
+  entryMarket       Json?
   orderedAt DateTime @default(now())
 
   session         TradingSession   @relation(fields: [sessionId], references: [id])
