@@ -1,5 +1,6 @@
 import { Prisma, TradingConfig } from '@prisma/client';
 
+import { captureEntryMarket } from './entry-market';
 import { ExitParams, assignArm, parseExperiment, toExitParams } from './experiment';
 import { classifyHeadline } from './headline-keywords';
 import { logTradeEvent } from './log-trade-event';
@@ -137,6 +138,10 @@ export async function executeBuy({ sessionId, config, code, name, price, sourceS
     return;
   }
 
+  // 호가/체결강도 스냅샷은 매수 판단 순간에 바로 시작하고 기다리지 않는다(real 큐라 주문/잔고 조회와
+  // 안 겹침). 매수까지 가면 아래에서 Order에 붙이고, 중간에 스킵되면 그냥 버린다.
+  const entryMarket = captureEntryMarket(code);
+
   try {
     const prisma = getPrisma();
 
@@ -191,6 +196,10 @@ export async function executeBuy({ sessionId, config, code, name, price, sourceS
     TradingRuntime.add(watcher);
 
     attachHeadline(order.id, code, name);
+    entryMarket.then((snapshot) => {
+      if (!snapshot) return undefined;
+      return prisma.order.update({ where: { id: order.id }, data: { entryMarket: snapshot as unknown as Prisma.InputJsonValue } });
+    }).catch((error) => console.error(`[execute-buy] ${code} entryMarket save failed`, error));
   } finally {
     // 성공/스킵/실패 무관하게 항상 해제 - 스킵된 경우 다른 전략이 나중에 다시 시도할 수 있는
     // 기존 동작(각 스캐너 자신의 passedCodes/viActedCodes 풀만 스킵을 기억)은 그대로 둔다.

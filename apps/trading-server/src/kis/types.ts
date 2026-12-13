@@ -74,6 +74,23 @@ export interface OrderCacheResponseOutput {
   ORD_TMD: string;
 }
 
+// [국내주식] 주식현재가 호가/예상체결 output1 - 1~10단계 중 쓰는 필드만(나머지 단계도 같은 이름 패턴).
+export interface AskingPriceItem {
+  total_askp_rsqn: string; // 총 매도호가 잔량
+  total_bidp_rsqn: string; // 총 매수호가 잔량
+  [key: `askp${number}` | `bidp${number}` | `askp_rsqn${number}` | `bidp_rsqn${number}`]: string;
+}
+
+// [국내주식] 주식현재가 체결 output 한 행.
+export interface ConclusionItem {
+  stck_cntg_hour: string; // 체결시간 HHMMSS
+  stck_prpr: string; // 체결가
+  prdy_vrss_sign: string; // 전일대비 부호
+  cntg_vol: string; // 체결량
+  tday_rltv: string; // 당일 체결강도
+  prdy_ctrt: string; // 전일대비율
+}
+
 // [국내주식] 변동성완화장치(VI) 현황 [v1_국내주식-055]
 export interface ViStatusItem {
   hts_kor_isnm: string; // 종목명

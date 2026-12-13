@@ -1,6 +1,6 @@
 import { assertKisSuccess, getKisClient } from './client';
 import { COMMON_TR_ID } from './tr-id';
-import { BusinessDayItem, FluctuationItem, ForeignInstitutionItem, IndexPriceItem, KisResponse, KisResponseMulti, MinuteBarItem, ViStatusItem, VolumeRankItem } from './types';
+import { AskingPriceItem, BusinessDayItem, ConclusionItem, FluctuationItem, ForeignInstitutionItem, IndexPriceItem, KisResponse, KisResponseMulti, MinuteBarItem, ViStatusItem, VolumeRankItem } from './types';
 
 export interface VolumeRankFilter {
   minPrice: number;
@@ -164,6 +164,29 @@ export async function fetchDailyMinuteBars(code: string, date: string, hour: str
   );
   assertKisSuccess(res.data);
   return res.data.output2 || [];
+}
+
+// 호가 잔량(매도/매수 10단계 + 총잔량). 매수 판단 순간 스냅샷용(trading/entry-market.ts) - 거래 모드와
+// 무관하게 real로 보내서 모의투자의 초당 1건 큐(주문/잔고)와 겹치지 않게 한다.
+export async function fetchAskingPrice(code: string) {
+  const client = await getKisClient('real');
+  const res = await client.get<KisResponseMulti<AskingPriceItem, unknown>>(
+    'uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn',
+    { params: { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code }, headers: { tr_id: COMMON_TR_ID.askingPrice } },
+  );
+  assertKisSuccess(res.data);
+  return res.data.output1;
+}
+
+// 최근 체결 30건(최신순) - 각 행의 tday_rltv가 그 시점 당일 체결강도. real로 보내는 이유는 위와 같다.
+export async function fetchConclusion(code: string) {
+  const client = await getKisClient('real');
+  const res = await client.get<KisResponse<ConclusionItem[]>>(
+    'uapi/domestic-stock/v1/quotations/inquire-ccnl',
+    { params: { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code }, headers: { tr_id: COMMON_TR_ID.conclusion } },
+  );
+  assertKisSuccess(res.data);
+  return res.data.output || [];
 }
 
 // 기준일자(YYYYMMDD)의 개장여부 조회.
