@@ -29,7 +29,10 @@ import {
 // 2026-11-25 14:30 -> 14:00: 15:15 강제청산까지 간 포지션은 9~11월 모두 승률 18~33%, 건당 -0.7~-0.9%였고,
 // 분봉 재시뮬에서 14:00 이후 매수를 빼면 9/10/11월 6개 반기 모두 나았다(달마다 +2.6만/+3.7만/+4.7만,
 // 빠지는 매수 9~19건). 시간손절(20~120분)은 달마다 엇갈려서 대신 쓰지 않았다.
-export const NEW_ENTRY_CUTOFF_HHMMSS = '140000';
+// 2026-12-13 14:00 -> 12:00: 10/6~12/11 578건을 현행 매도규칙(익절 1.5%)으로 분봉 재시뮬하면 11:15 이후 매수가
+// 4개 기간(약 2.5주씩) 모두 나머지보다 나빴고, 12:00 이전만 남기면 4개 기간 모두 개선(-72k -> +250k, 승률 38 -> 39%).
+// 같은 날 targetUpRating 4 -> 7.5(설정값)와 같이 적용 - 둘 다 쓰면 +499k, 승률 43%, 하루 13 -> 6.5건.
+export const NEW_ENTRY_CUTOFF_HHMMSS = '120000';
 
 // 익일 09:00 잔여 정리 결과를 전날 기록에 합친다(2026-11-25). 전날 15:15 강제청산은 58주 매도 주문을
 // sellQty=58로 기록했는데 41주가 장 마감까지 안 팔려서 다음 날 팔렸고, 예전엔 그 41주 기록으로 통째로
@@ -250,7 +253,7 @@ export async function ensureTodaySessionOpen() {
   await openTodaySession();
 }
 
-// 14:00 평일 트리거(NEW_ENTRY_CUTOFF_HHMMSS 참고). 신규 진입 스캐너(volume_rank/vi/gap)만 멈추고, market-condition/외국인
+// 12:00 평일 트리거(NEW_ENTRY_CUTOFF_HHMMSS 참고). 신규 진입 스캐너(volume_rank/vi/gap)만 멈추고, market-condition/외국인
 // 캐시는 그대로 둔다 - 15:15까지 남은 포지션의 kospiDeltaAtSell 등 회고용 데이터가 그 사이에도
 // 계속 신선하게 쌓이도록. 보유 포지션의 매도 로직 자체는 이 함수와 무관하게 평소대로 동작한다.
 export async function stopNewEntries() {
@@ -265,10 +268,10 @@ export async function stopNewEntries() {
   stopViScanner();
   stopGapScanner();
 
-  console.log('[cron] new entries stopped for today (14:00 cutoff)');
+  console.log('[cron] new entries stopped for today (12:00 cutoff)');
   await sendDiscordMessage({
     title: '🟡 신규 매수 종료',
-    description: '14:00 - 장마감까지 남은 시간이 얼마 없어 신규 매수를 종료합니다. 보유 포지션은 계속 관리됩니다.',
+    description: '12:00 - 오후 매수는 성적이 나빠서 신규 매수를 종료합니다. 보유 포지션은 계속 관리됩니다.',
     color: DISCORD_COLOR.yellow,
   });
 }
@@ -468,8 +471,8 @@ export async function resumeTodaySessionIfNeeded() {
 
   await resumeOpenWatchers(session.id);
 
-  // 14:00~15:15 사이(신규 진입은 끊겼지만 아직 강제청산 전) 재시작되는 경우, liquidationAt만
-  // 보면 아직 안 걸려있어서 스캐너를 도로 살려버린다 - stopNewEntries()의 14:00 컷오프를
+  // 12:00~15:15 사이(신규 진입은 끊겼지만 아직 강제청산 전) 재시작되는 경우, liquidationAt만
+  // 보면 아직 안 걸려있어서 스캐너를 도로 살려버린다 - stopNewEntries()의 12:00 컷오프를
   // 재시작으로 무력화하지 않도록 같은 시각 기준을 여기서도 확인한다.
   const config = await getTradingConfig();
   if (config.autoTradingEnabled && !isScannerRunning() && !session.liquidationAt && nowHHMMSS() < NEW_ENTRY_CUTOFF_HHMMSS) {
