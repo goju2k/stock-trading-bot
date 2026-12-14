@@ -5,7 +5,6 @@ import { codeCandidatesForBalanceCode, fetchBusinessDay, inquireBalance, placeMa
 import { getKisEnvConfig } from '../kis/env';
 import { nowHHMMSS, todayDateOnly, todayYYYYMMDD } from '../lib/date';
 import { getPrisma } from '../lib/prisma';
-import { DISCORD_COLOR, sendDiscordMessage } from '../notify/discord';
 import {
   TradingRuntime,
   isScannerRunning,
@@ -20,12 +19,12 @@ import {
   stopMarketConditionCache,
   stopScanner,
   stopViScanner,
+  waitForPendingBuys,
 } from '../trading';
 
-// 신규 진입(매수) 로직만 끊는 시각 - 15:15(강제청산)/15:30(마감)보다 앞선다. 15:15 강제청산까지
-// 시간이 얼마 안 남은 상태로 매수하면 트레일링 익절/손절이 정상적으로 작동해볼 겨를도 없이
-// 그냥 강제청산으로 끝나는 경우가 잦다(2026-08-21 관찰) - 그래서 매수만 먼저 끊고, 이미 보유
-// 중인 포지션은 평소대로 BalancePoller/PositionWatcher가 계속 관리하다가 15:15에 함께 정리된다.
+// 신규 진입(매수)을 끊는 시각. 2026-12-14부터는 같은 시각에 남은 포지션도 모두 청산하고(일 마감)
+// 15분 뒤 세션을 닫는다 - 청산은 수익을 기대하는 행위가 아니라 그날 매매를 끝내는 것이라는 사용자 결정.
+// (그 전에는 매수만 먼저 끊고 보유 포지션은 15:15 강제청산까지 계속 관리했다.)
 // 2026-11-25 14:30 -> 14:00: 15:15 강제청산까지 간 포지션은 9~11월 모두 승률 18~33%, 건당 -0.7~-0.9%였고,
 // 분봉 재시뮬에서 14:00 이후 매수를 빼면 9/10/11월 6개 반기 모두 나았다(달마다 +2.6만/+3.7만/+4.7만,
 // 빠지는 매수 9~19건). 시간손절(20~120분)은 달마다 엇갈려서 대신 쓰지 않았다.
@@ -33,6 +32,9 @@ import {
 // 4개 기간(약 2.5주씩) 모두 나머지보다 나빴고, 12:00 이전만 남기면 4개 기간 모두 개선(-72k -> +250k, 승률 38 -> 39%).
 // 같은 날 targetUpRating 4 -> 7.5(설정값)와 같이 적용 - 둘 다 쓰면 +499k, 승률 43%, 하루 13 -> 6.5건.
 export const NEW_ENTRY_CUTOFF_HHMMSS = '120000';
+
+// 09:05~ 열기 재시도(ensureTodaySessionOpen)를 그만두는 시각 - 12:00 일 마감 직전에 여는 건 의미가 없다.
+const OPEN_CATCH_UP_CUTOFF_HHMMSS = '115000';
 
 // 익일 09:00 잔여 정리 결과를 전날 기록에 합친다(2026-11-25). 전날 15:15 강제청산은 58주 매도 주문을
 // sellQty=58로 기록했는데 41주가 장 마감까지 안 팔려서 다음 날 팔렸고, 예전엔 그 41주 기록으로 통째로
@@ -231,12 +233,12 @@ export async function openTodaySession() {
 // 09:00 정시 오픈이 실패했거나 그 시각에 프로세스가 안 떠 있었던 경우의 보완용 재시도
 // (2026-08-19 사고: KIS chk-holiday 오류로 openTodaySession 실패 → runSafely가 로그만
 // 남기고 조용히 넘어감 → 재시작해도 resumeTodaySessionIfNeeded()는 "이미 열린 세션 복구"만
-// 하지 새로 열지는 않아서 그날 세션이 통째로 안 열림). schedule.ts에서 09:05~14:55 5분
+// 하지 새로 열지는 않아서 그날 세션이 통째로 안 열림). schedule.ts에서 09:05~11:45 5분
 // 간격으로 호출 - 먼저 DB만 가볍게 확인해서 이미 열려있으면(openedAt 존재) 바로 리턴하므로
-// 정상적인 날엔 매 호출이 KIS를 부르지 않는다. 15:10 이후엔 남은 장이 너무 짧아 의미가
+// 정상적인 날엔 매 호출이 KIS를 부르지 않는다. 11:50 이후엔 12:00 일 마감까지 너무 짧아 의미가
 // 없어서 시도하지 않는다.
 export async function ensureTodaySessionOpen() {
-  if (nowHHMMSS() >= '151000') {
+  if (nowHHMMSS() >= OPEN_CATCH_UP_CUTOFF_HHMMSS) {
     return;
   }
 
@@ -253,30 +255,8 @@ export async function ensureTodaySessionOpen() {
   await openTodaySession();
 }
 
-// 12:00 평일 트리거(NEW_ENTRY_CUTOFF_HHMMSS 참고). 신규 진입 스캐너(volume_rank/vi/gap)만 멈추고, market-condition/외국인
-// 캐시는 그대로 둔다 - 15:15까지 남은 포지션의 kospiDeltaAtSell 등 회고용 데이터가 그 사이에도
-// 계속 신선하게 쌓이도록. 보유 포지션의 매도 로직 자체는 이 함수와 무관하게 평소대로 동작한다.
-export async function stopNewEntries() {
-  const sessionDate = todayDateOnly();
-  const session = await getPrisma().tradingSession.findUnique({ where: { sessionDate } });
-  if (!session || !session.openedAt) {
-    console.log('[cron] stopNewEntries skipped - no open session today');
-    return;
-  }
-
-  stopScanner();
-  stopViScanner();
-  stopGapScanner();
-
-  console.log('[cron] new entries stopped for today (12:00 cutoff)');
-  await sendDiscordMessage({
-    title: '🟡 신규 매수 종료',
-    description: '12:00 - 오후 매수는 성적이 나빠서 신규 매수를 종료합니다. 보유 포지션은 계속 관리됩니다.',
-    color: DISCORD_COLOR.yellow,
-  });
-}
-
-// 15:15 평일 트리거 (정규장 마감 15:30 15분 전). 신규 스캔 중단 + 잔여 포지션 전량 강제청산.
+// 12:00 평일 트리거(일 마감, NEW_ENTRY_CUTOFF_HHMMSS). 신규 스캔 중단 + 잔여 포지션 전량 강제청산.
+// 2026-12-14 전에는 15:15(정규장 마감 15분 전)였다.
 export async function liquidateTodaySession() {
   const sessionDate = todayDateOnly();
   const prisma = getPrisma();
@@ -288,6 +268,12 @@ export async function liquidateTodaySession() {
   }
 
   stopAllScanners();
+  // 스캐너를 멈추기 직전에 시작된 매수가 있으면 끝날 때까지 기다린다 - 그래야 방금 산 포지션도
+  // 아래 active()에 잡혀 같이 청산된다(못 기다리면 익일 09:00 정리 대상).
+  const buysSettled = await waitForPendingBuys();
+  if (!buysSettled) {
+    console.warn('[cron] liquidation proceeding while a buy is still in flight');
+  }
 
   await prisma.tradingSession.update({
     where: { id: session.id },
@@ -301,7 +287,7 @@ export async function liquidateTodaySession() {
   await logTradeEvent({
     sessionId: session.id,
     type: 'forced_liquidation',
-    message: `15:15 장마감 강제청산 트리거 (대상 ${activeWatchers.length}건)`,
+    message: `12:00 일 마감 강제청산 트리거 (대상 ${activeWatchers.length}건)`,
     notify: false,
   });
 
@@ -310,7 +296,7 @@ export async function liquidateTodaySession() {
   let failedCount = 0;
   await Promise.all(activeWatchers.map(async (watcher) => {
     try {
-      await watcher.forceSell('15:15 장마감 강제청산', { notify: false });
+      await watcher.forceSell('12:00 일 마감 강제청산', { notify: false });
     } catch (error) {
       failedCount += 1;
       console.error(`[cron] forceSell failed for ${watcher.code}`, error);
@@ -321,7 +307,7 @@ export async function liquidateTodaySession() {
   await logTradeEvent({
     sessionId: session.id,
     type: 'forced_liquidation',
-    message: `15:15 장마감 강제청산 완료 (대상 ${activeWatchers.length}건)${failedNote}`,
+    message: `12:00 일 마감 강제청산 완료 (대상 ${activeWatchers.length}건)${failedNote}`,
   });
 }
 
@@ -410,13 +396,13 @@ async function buildSessionSummary(sessionId: number) {
     .map(([ label, stat ]) => `실험 ${label}: ${stat.n}건 승 ${stat.wins} 손익 ${stat.pnl.toLocaleString('ko-KR')}원 건당 ${(stat.retSum / stat.n).toFixed(2)}%`)
     .join('\n');
 
-  return `매수 ${totalBuys}건 / 매도완료 ${doneCount}건 (미완료 ${openCount}건) / 실현손익 약 ${realizedPnl.toLocaleString('ko-KR')}원`
-    + utilizationLine
-    + (strategyLines ? `\n${strategyLines}` : '')
-    + (experimentLines ? `\n${experimentLines}` : '');
+  return `매수 ${totalBuys}건 / 매도완료 ${doneCount}건 (미완료 ${openCount}건) / 실현손익 약 ${realizedPnl.toLocaleString('ko-KR')}원${
+    utilizationLine
+  }${strategyLines ? `\n${strategyLines}` : ''
+  }${experimentLines ? `\n${experimentLines}` : ''}`;
 }
 
-// 15:30 평일 트리거 (정규장 마감과 동시). 세션 공식 종료 기록 + 마감내역 요약. 그날 안에 못 끝난
+// 12:15 평일 트리거(일 마감 청산 15분 뒤, 2026-12-14 전에는 15:30 정규장 마감). 세션 공식 종료 기록 + 마감내역 요약. 그날 안에 못 끝난
 // 포지션은 더 지켜보지 않고 익일 09:00 liquidateStalePositions()의 정리 대상으로 넘긴다
 // (2026-08-05: 세션 마감 후에도 sell_waiting 등에 걸린 watcher가 BalancePoller를 계속 붙잡고
 // 있어서 밤새 초당 1회씩 KIS를 호출하던 문제 - 이전엔 "미종료 watcher는 계속 둔다"였음).
@@ -471,9 +457,8 @@ export async function resumeTodaySessionIfNeeded() {
 
   await resumeOpenWatchers(session.id);
 
-  // 12:00~15:15 사이(신규 진입은 끊겼지만 아직 강제청산 전) 재시작되는 경우, liquidationAt만
-  // 보면 아직 안 걸려있어서 스캐너를 도로 살려버린다 - stopNewEntries()의 12:00 컷오프를
-  // 재시작으로 무력화하지 않도록 같은 시각 기준을 여기서도 확인한다.
+  // 12:00 일 마감 이후에 재시작되면(청산 크론을 놓친 경우 포함) 스캐너를 도로 살리지 않도록
+  // liquidationAt과 별개로 같은 시각 기준을 여기서도 확인한다.
   const config = await getTradingConfig();
   if (config.autoTradingEnabled && !isScannerRunning() && !session.liquidationAt && nowHHMMSS() < NEW_ENTRY_CUTOFF_HHMMSS) {
     startAllScanners(session.id, config);

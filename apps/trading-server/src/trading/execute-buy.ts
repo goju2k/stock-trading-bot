@@ -60,6 +60,21 @@ function reserveBuyLock(code: string): boolean {
   return true;
 }
 
+// 12:00 일 마감 청산(cron/session.ts)이 스캐너를 멈춘 뒤 이미 진행 중이던 매수가 끝나길 기다리는 용도.
+// watcher는 락 해제 전에 TradingRuntime에 등록되므로, 락이 다 풀린 뒤에 active()를 읽으면 방금 산
+// 포지션도 청산 대상에 들어간다. timeoutMs가 지나면 그냥 진행한다(남은 건 익일 09:00 정리 대상).
+export async function waitForPendingBuys(timeoutMs = 30_000, pollMs = 200): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (buyLocks.size > 0) {
+    if (Date.now() >= deadline) return false;
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => {
+      setTimeout(resolve, pollMs); 
+    });
+  }
+  return true;
+}
+
 // 매수 자체를 막지 않기 위해 executeBuy()에서 await 없이(fire-and-forget) 호출한다 - 뉴스
 // 조회가 늦거나 실패해도 매수/매도 흐름에는 전혀 영향이 없다(2026-08-14, 회고용 데이터).
 // KIS news-title 대신 구글 뉴스 RSS(news-search.ts)를 종목명으로 검색 - KIS 쪽은 실제
