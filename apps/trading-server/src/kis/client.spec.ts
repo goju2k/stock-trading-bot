@@ -1,7 +1,8 @@
 import http from 'http';
 import { AddressInfo } from 'net';
 
-import { getKisClient } from './client';
+import { assertKisSuccess, getKisClient } from './client';
+import { placeMarketOrder } from './trading';
 
 // DB 대신 메모리에 토큰을 저장한다 (client.ts는 token-store를 통해서만 DB에 접근).
 const storedTokens = new Map<string, { accessToken: string; expiresAt: Date; }>();
@@ -20,12 +21,18 @@ jest.mock('./request-queue', () => ({ scheduleKisRequest: <T>(_env: string, fn: 
 let issuedCount = 0;
 let currentToken = '';
 const seenAuthHeaders: string[] = [];
+let silentCount = 0;
+let silentOrders = false;
 const server = http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.url?.startsWith('/oauth2/tokenP')) {
     issuedCount += 1;
     currentToken = `token-${issuedCount}`;
     res.end(JSON.stringify({ access_token: currentToken, expires_in: 86400 }));
+    return;
+  }
+  if (req.url?.startsWith('/uapi/silent') || (silentOrders && req.method === 'POST')) {
+    silentCount += 1; // 연결은 받고 답을 하지 않는다
     return;
   }
   const auth = String(req.headers.authorization ?? '');
@@ -47,11 +54,13 @@ beforeAll(async () => {
   process.env.KIS_REAL_APP_KEY = 'test-key';
   process.env.KIS_REAL_APP_SECRET = 'test-secret';
   process.env.KIS_REAL_CANO = '00000000';
+  process.env.KIS_ENV = 'real';
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterAll(async () => {
+  server.closeAllConnections();
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
@@ -88,5 +97,44 @@ describe('getKisClient', () => {
     expect(res.data.rt_cd).toBe('0');
     expect(issuedCount).toBe(before + 1);
     expect(seenAuthHeaders).toEqual([ expect.any(String), `Bearer token-${before + 1}` ]);
+  });
+
+  it('답이 오지 않는 조회는 시간 제한으로 끊고, 두 번까지만 다시 보낸다', async () => {
+    const client = await getKisClient('real');
+    expect(client.defaults.timeout).toBeGreaterThan(0); // 0이면 영원히 기다린다
+    silentCount = 0;
+    await expect(client.get('uapi/silent', { timeout: 50 })).rejects.toThrow('timeout');
+    expect(silentCount).toBe(3);
+  }, 10_000);
+
+  it('답이 오지 않는 매수 주문은 다시 보내지 않는다', async () => {
+    const client = await getKisClient('real');
+    const { timeout } = client.defaults;
+    client.defaults.timeout = 50;
+    silentOrders = true;
+    silentCount = 0;
+    await expect(placeMarketOrder({ buy: true, code: '005930', qty: '1' })).rejects.toThrow('timeout');
+    expect(silentCount).toBe(1);
+    await expect(placeMarketOrder({ buy: false, code: '005930', qty: '1', retryUnanswered: false })).rejects.toThrow('timeout');
+    expect(silentCount).toBe(2);
+    // 급등주 매도(기본값)는 잔고를 다시 보고 판단하므로 다시 보낸다
+    await expect(placeMarketOrder({ buy: false, code: '005930', qty: '1' })).rejects.toThrow('timeout');
+    expect(silentCount).toBe(5);
+    silentOrders = false;
+    client.defaults.timeout = timeout;
+  }, 10_000);
+
+  it('토큰이 만료됐을 때 여러 곳에서 동시에 요청해도 한 번만 발급한다', async () => {
+    const before = issuedCount;
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 50 * 60 * 60 * 1000);
+    await Promise.all(Array.from({ length: 5 }, () => getKisClient('real')));
+    expect(issuedCount).toBe(before + 1);
+    nowSpy.mockRestore();
+  });
+
+  it('빈 응답이나 HTML은 성공으로 보지 않는다', () => {
+    [ undefined, null, '', '<html></html>', {}].forEach((body) => {
+      expect(() => assertKisSuccess(body as never)).toThrow('형식이 다릅니다');
+    });
   });
 });

@@ -210,5 +210,8 @@ export async function fetchBusinessDay(baseDate: string) {
   // 실패를 조용히 undefined로 넘기면 openTodaySession()이 "휴장일"로 오판해서 그날 하루
   // 자동매매가 통째로 안 열린다 - 반드시 검증해서 실패는 실패로 드러나게 한다.
   assertKisSuccess(res.data);
-  return res.data.output?.[0];
+  const [ day ] = res.data.output ?? [];
+  // 성공이라면서 빈 목록이나 다른 날짜를 주면 휴장일로 오판하지 않게 실패로 다룬다(09:05부터 다시 시도한다).
+  if (day?.bass_dt !== baseDate) throw new Error('휴장일 조회 결과에 오늘이 없습니다');
+  return day;
 }

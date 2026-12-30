@@ -31,6 +31,15 @@ volume_rank 매수만 대상이다. 각 파일의 열은 export.sh 머리 주석
 
 Python은 `C:\Program Files\Python312\python.exe`(pandas/numpy). 한글 출력이 깨지면 `PYTHONIOENCODING=utf-8`을 설정한다.
 
+## 신호 매매 점수표 갱신 (1년에 한 번)
+
+서버의 "밤사이 매매" 점수표(`apps/trading-server/src/signals/model.json`)는 여기서 만든다. 자주 다시 만들 필요는 없다(`night_stale.py`: 매달 +0.423%/일, 1년에 한 번 +0.399%/일).
+
+1. 전 종목 일봉(`data-universe/daily_adj.csv`)을 최근까지 받는다.
+2. `python export_signal_model.py`로 `model.json`을 새로 쓴다.
+3. `python export_signal_model.py fixture`로 대조용 자료를 만들고, 저장소 루트에서 `npx esbuild tools/strategy-lab/signal_parity.ts --bundle --platform=node --outfile=parity.tmp.js && node parity.tmp.js`를 돌려 서버 계산과 상위 5종목이 같은지 본다.
+4. `rules.ts`의 `CSAT_DAYS`에 그해 수능일을 넣는다.
+
 ## 원칙
 
 특징 하나를 볼 때마다 여러 구간을 비교하는 셈이라, 우연히 좋아 보이는 구간이 반드시 나온다.

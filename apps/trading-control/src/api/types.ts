@@ -35,6 +35,7 @@ export interface TradingConfig {
   targetUpRating: number;
   targetIncreaseRate: number;
   autoTradingEnabled: boolean;
+  surgeStrategyEnabled: boolean;
   requireForeignInstitutionNetBuy: boolean;
   viStrategyEnabled: boolean;
   gapStrategyEnabled: boolean;
