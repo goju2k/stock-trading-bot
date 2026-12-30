@@ -85,6 +85,9 @@ model TradingConfig {
   targetUpRating     Float    @default(15)
   targetIncreaseRate Float    @default(100)
   autoTradingEnabled Boolean  @default(true)
+  // 기존 급등주 매매(거래량/VI/갭 스캐너) 전체 스위치. 2026-12-29 신호 매매 7종(signals/)으로 바꾸면서 기본 꺼짐 -
+  // 꺼져 있으면 스캐너와 12:00 일 마감이 돌지 않는다. autoTradingEnabled는 두 방식 모두에 걸리는 전체 스위치다.
+  surgeStrategyEnabled Boolean @default(false)
   // 거래대금순위 후보를 외국인/기관 합산 순매수 상위 종목으로 한 번 더 거른다 (foreign-institution-cache.ts).
   requireForeignInstitutionNetBuy Boolean @default(true)
   // VI 해제 모멘텀 전략(vi-scanner.ts) on/off. 메인 전략과 별개로 끌 수 있는 스위치.
@@ -327,4 +330,93 @@ model KisToken {
   updatedAt   DateTime @updatedAt
 
   @@map("kis_tokens")
+}
+
+// ---- 신호 매매 7종(src/signals/, 2026-12-29) ----
+// 급등주 매매(orders/position_watchers)와 장부를 완전히 나눈다 - 보유 기간과 매도 시각이 신호마다 다르다.
+
+// 신호별 설정. 행이 없으면 signals/definitions.ts 기본값.
+model SignalStrategy {
+  key       String   @id
+  mode      String // live(주문) | virtual(가상 기록) | off
+  budgetPct Float // 총평가금액 대비 이 신호가 쓸 비율(%)
+  updatedAt DateTime @updatedAt
+
+  @@map("signal_strategies")
+}
+
+// 하루 1행 - 개장 여부, 장 시간, 그날 예산 기준액, 끝낸 작업(재시작해도 같은 작업을 두 번 하지 않는다).
+model SignalDay {
+  date          String   @id // YYYYMMDD
+  isBusinessDay Boolean
+  info          Json // 장 시간, 앞뒤 거래일, 코스닥 ETF 회귀 계수 등
+  equity        Int?
+  tasks         Json     @default("{}") // { 작업이름: 끝낸 시각 }
+  plan          Json? // 마감 전에 고른 매수 목록
+  breadth       Float? // 전 종목 평균 등락(%) - '급락일 밤' 판단 이력
+  updatedAt     DateTime @updatedAt
+
+  @@map("signal_days")
+}
+
+model SignalPosition {
+  id         Int       @id @default(autoincrement())
+  strategy   String
+  mode       String
+  code       String
+  name       String
+  status     String // buying | holding | selling | done | missed
+  entryDate  String // YYYYMMDD
+  dueDate    String // 팔 거래일
+  dueAt      String // open | close
+  stopPct    Float?
+  plannedQty Int
+  qty        Int       @default(0) // 산 수량
+  entryPrice Decimal?  @db.Decimal(14, 4)
+  exitQty    Int       @default(0)
+  exitPrice  Decimal?  @db.Decimal(14, 4)
+  exitReason String?
+  returnPct  Float? // 비용 추정치를 뺀 수익률(%)
+  pnl        Int? // 비용 추정치를 뺀 손익(원)
+  meta       Json?
+  createdAt  DateTime  @default(now())
+  closedAt   DateTime?
+
+  orders SignalOrder[]
+
+  @@index([status])
+  @@index([strategy, entryDate])
+  @@map("signal_positions")
+}
+
+model SignalOrder {
+  id         Int      @id @default(autoincrement())
+  positionId Int
+  side       String // buy | sell
+  kind       String // live | virtual | transfer(신호끼리 넘김)
+  date       String // YYYYMMDD
+  phase      String // open(시가 동시호가) | intraday | close(종가 동시호가) | evening
+  code       String
+  qty        Int
+  orderNo    String?
+  status     String // sending | sent | filled | rejected | expired
+  filledQty  Int      @default(0)
+  avgPrice   Decimal? @db.Decimal(14, 4)
+  message    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  position SignalPosition @relation(fields: [positionId], references: [id])
+
+  @@index([date, status])
+  @@map("signal_orders")
+}
+
+// 종목별 최근 일봉 100개(수정주가). 장 마감 뒤 매일 통째로 다시 받는다 - 권리락 등으로 과거 값이 바뀌기 때문.
+model SignalDailyBars {
+  code String @id
+  asOf String // 마지막 봉 날짜
+  bars Json // [date, open, high, low, close, volume, amount][] 오래된 것 -> 최신
+
+  @@map("signal_daily_bars")
 }

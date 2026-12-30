@@ -26,8 +26,9 @@ export async function sendDiscordMessage(embed: DiscordEmbed) {
   }
 
   try {
-    await axios.post(webhookUrl, { embeds: [ embed ] });
+    await axios.post(webhookUrl, { embeds: [ embed ] }, { timeout: 7000 });
   } catch (error) {
-    console.error('[discord] send failed', error);
+    // 오류 객체를 그대로 찍으면 웹훅 주소(비밀값)가 로그에 남는다.
+    console.error('[discord] send failed', axios.isAxiosError(error) ? error.response?.status ?? error.code : 'unknown');
   }
 }

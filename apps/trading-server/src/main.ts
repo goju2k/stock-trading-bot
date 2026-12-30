@@ -17,9 +17,11 @@ import { installTimestampedConsole } from './lib/logger';
 // eslint-disable-next-line import/first
 import { getPrisma } from './lib/prisma';
 // eslint-disable-next-line import/first
-import { BalancePoller } from './trading';
-// eslint-disable-next-line import/first
 import { DISCORD_COLOR, sendDiscordMessage } from './notify/discord';
+// eslint-disable-next-line import/first
+import { startSignalTrading } from './signals/runner';
+// eslint-disable-next-line import/first
+import { BalancePoller } from './trading';
 
 // 이후 모든 console.log/warn/error에 KST 타임스탬프를 붙인다 - 이 파일에서 실제로 로그가
 // 찍히기 시작하는 지점(아래 process.on 핸들러들)보다 앞이면 되므로 임포트 블록 바로 뒤에서 설치.
@@ -96,6 +98,7 @@ app.listen(port, host, async () => {
     await waitForDatabaseReady(10, 3000);
     await resumeTodaySessionIfNeeded();
     startTradingCron();
+    startSignalTrading();
   } catch (error) {
     console.error('[main] boot sequence failed - exiting', error);
     await sendDiscordMessage({

@@ -66,6 +66,7 @@ export interface InquireBalanceSummary {
   // (2026-08-03 모의계좌 실측으로 확인). 실전 계좌에서도 동일 필드가 채워지는지는 아직 미검증 -
   // 실전 전환 전 반드시 재확인할 것 (kis/trading.ts의 다른 실전/모의 필드 차이 사례 참고).
   prvs_rcdl_excc_amt?: string;
+  tot_evlu_amt?: string; // 총평가금액(현금 + 보유주식 평가) - 신호 매매가 신호별 예산을 나누는 기준
 }
 
 export interface OrderCacheResponseOutput {
@@ -133,4 +134,88 @@ export interface IndexPriceItem {
   bstp_nmix_prdy_vrss: string; // 업종 지수 전일 대비
   prdy_vrss_sign: string; // 전일 대비 부호 (1:상한 2:상승 3:보합 4:하락 5:하한)
   bstp_nmix_prdy_ctrt: string; // 업종 지수 전일 대비율 (%)
+}
+
+// [국내주식] 관심종목(멀티종목) 시세조회 - 한 번에 30종목. 신호 매매(signals/)가 전 종목을 훑는 데 쓴다.
+export interface MultiPriceItem {
+  inter_shrn_iscd: string; // 종목코드
+  inter_kor_isnm: string;
+  inter2_prpr: string; // 현재가
+  inter2_oprc: string;
+  inter2_hgpr: string;
+  inter2_lwpr: string;
+  inter2_sdpr: string; // 기준가(권리락 등이 반영된 전일 종가)
+  inter2_askp: string; // 매도 1호가
+  inter2_bidp: string; // 매수 1호가
+  acml_vol: string;
+  acml_tr_pbmn: string;
+}
+
+// [국내주식] 종합 시황/공시(제목) - iscd1~10이 관련 종목.
+export interface NewsTitleItem {
+  cntt_usiq_srno: string; // 일련번호
+  data_dt: string;
+  data_tm: string;
+  dorg: string; // 자료원 ('거래소 공시', '코스닥 공시' 등)
+  hts_pbnt_titl_cntt: string; // 제목
+  iscd1: string;
+}
+
+// [국내주식] 기간별시세 output2 한 행(일봉).
+export interface DailyBarItem {
+  stck_bsop_date: string;
+  stck_oprc: string;
+  stck_hgpr: string;
+  stck_lwpr: string;
+  stck_clpr: string;
+  acml_vol: string;
+  acml_tr_pbmn: string;
+}
+
+// [해외주식] 기간별시세 output2 한 행.
+export interface OverseasDailyItem {
+  xymd: string;
+  clos: string;
+}
+
+// [예탁원] 유상증자 일정.
+export interface PaidInCapitalItem {
+  sht_cd: string;
+  isin_name: string;
+  issue_stk_qty: string;
+  sub_term: string; // '2026/12/21 ~ 2026/12/22'
+  list_date: string; // 상장 뒤에야 채워지는 경우가 많다 - 상장일은 ListInfoItem으로 찾을 것
+  stk_kind: string; // 01: 보통주
+}
+
+// [예탁원] 상장정보 일정 - 며칠 앞선 상장 예정분까지 나온다.
+export interface ListInfoItem {
+  list_dt: string;
+  sht_cd: string;
+  isin_name: string;
+  stk_kind: string; // '보통'
+  issue_type: string; // '유상증자', '무상증자', '국내CB행사' ...
+  issue_stk_qty: string;
+}
+
+// [예탁원] 공모주 청약 일정.
+export interface PublicOfferItem {
+  sht_cd: string;
+  isin_name: string;
+  subscr_dt: string;
+  list_dt: string;
+}
+
+// [국내주식] 주식일별주문체결조회 output1 한 행.
+export interface DailyOrderItem {
+  odno: string;
+  pdno: string;
+  sll_buy_dvsn_cd: string; // 01: 매도 02: 매수
+  ord_tmd: string;
+  ord_qty: string;
+  tot_ccld_qty: string;
+  avg_prvs: string; // 체결평균가
+  rmn_qty: string;
+  rjct_qty: string;
+  cncl_yn: string;
 }

@@ -1,6 +1,6 @@
 import * as cron from 'node-cron';
 
-import { closeTodaySession, ensureTodaySessionOpen, liquidateTodaySession, openTodaySession } from './session';
+import { closeSurgeSession, ensureTodaySessionOpen, liquidateSurgeSession, openTodaySession } from './session';
 
 import { todayDateOnly } from '../lib/date';
 import { DISCORD_COLOR, sendDiscordMessage } from '../notify/discord';
@@ -50,11 +50,11 @@ export function startTradingCron() {
   // 2026-12-14 전에는 12:00 매수 종료(stopNewEntries) / 15:15 강제청산 / 15:30 세션 종료로 나뉘어 있었다.
   // 매수를 끊은 뒤에 포지션을 오후 내내 들고 있을 이유가 없다는 사용자 결정 - 청산은 수익을 기대하는
   // 행위가 아니라 그날 매매를 끝내는 것이다(오후까지 남는 포지션은 12시 매수분 기준 하루 1건 미만).
-  cron.schedule('0 12 * * 1-5', runSafely('liquidateTodaySession', liquidateTodaySession), { timezone: TIMEZONE });
+  cron.schedule('0 12 * * 1-5', runSafely('liquidateSurgeSession', liquidateSurgeSession), { timezone: TIMEZONE });
 
   // 12:15 평일 - 세션 종료 기록 + 요약. 청산 주문이 체결되고 부분체결 잔량 매도가 끝날 시간을 15분 둔다
   // (예전 15:15 청산 -> 15:30 종료와 같은 간격). 그때까지 못 끝난 포지션은 익일 09:00 정리 대상.
-  cron.schedule('15 12 * * 1-5', runSafely('closeTodaySession', closeTodaySession), { timezone: TIMEZONE });
+  cron.schedule('15 12 * * 1-5', runSafely('closeSurgeSession', closeSurgeSession), { timezone: TIMEZONE });
 
   // 15:40 평일 - 오늘 매수한 종목의 정규장 분봉 수집(회고용, trading/minute-bars.ts). 15:30
   // 종가 단일가 봉까지 확정된 뒤에 받는다. real 자격증명/레이트리밋 큐를 쓰므로 paper 매매와 안 겹친다.

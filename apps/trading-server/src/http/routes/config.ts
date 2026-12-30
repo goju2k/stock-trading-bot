@@ -18,7 +18,7 @@ const NUMBER_FIELDS = [
 const NULLABLE_NUMBER_FIELDS = [ 'breakevenAtPct', 'breakevenLockPct' ] as const;
 
 const BOOLEAN_FIELDS = [
-  'autoTradingEnabled', 'requireForeignInstitutionNetBuy', 'viStrategyEnabled', 'gapStrategyEnabled', 'quickStopEnabled', 'cut60sEnabled',
+  'autoTradingEnabled', 'surgeStrategyEnabled', 'requireForeignInstitutionNetBuy', 'viStrategyEnabled', 'gapStrategyEnabled', 'quickStopEnabled', 'cut60sEnabled',
 ] as const;
 
 // 값이 정해진 문자열(enum) 필드 - 허용 목록에 없는 값은 거부한다.

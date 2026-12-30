@@ -1,7 +1,10 @@
+import { AxiosRequestConfig } from 'axios';
+
 import { assertKisSuccess, getKisClient } from './client';
 import { getKisEnvConfig } from './env';
 import { TR_ID, balancePath } from './tr-id';
 import {
+  DailyOrderItem,
   InquireBalanceItem,
   InquireBalanceSummary,
   KisResponse,
@@ -79,9 +82,12 @@ export interface PlaceOrderInput {
   buy: boolean;
   code: string; // PDNO
   qty: string; // ORD_QTY
+  // 응답을 못 받았을 때 같은 주문을 다시 보낼지. 급등주 매도는 두 번 나가도 보유수량을 넘으면 거부되고, 잔고를 다시
+  // 읽어 판단하므로 안전하다. 매수와 신호 매매(주문 내역으로 확인)는 다시 보내지 않는다.
+  retryUnanswered?: boolean;
 }
 
-export async function placeMarketOrder({ buy, code, qty }: PlaceOrderInput) {
+export async function placeMarketOrder({ buy, code, qty, retryUnanswered = !buy }: PlaceOrderInput) {
   const { env, cano } = getKisEnvConfig();
   const client = await getKisClient();
 
@@ -96,8 +102,82 @@ export async function placeMarketOrder({ buy, code, qty }: PlaceOrderInput) {
       ORD_UNPR: '0',
       ALGO_NO: '',
     },
-    { headers: { tr_id: buy ? TR_ID.buy(env) : TR_ID.sell(env) } },
+    { headers: { tr_id: buy ? TR_ID.buy(env) : TR_ID.sell(env) }, retryUnanswered } as AxiosRequestConfig,
   );
 
   return res.data;
+}
+
+// 대체거래소(NXT) 지정가 매수. 20:00까지 열리는 애프터마켓용(signals/ '저녁 급락') - 이 시간대엔 시장가가 없다.
+export async function placeNxtLimitBuy({ code, qty, price }: { code: string; qty: number; price: number; }) {
+  const { env, cano } = getKisEnvConfig();
+  const client = await getKisClient();
+
+  const res = await client.post<KisResponse<OrderCacheResponseOutput>>(
+    'uapi/domestic-stock/v1/trading/order-cash',
+    {
+      CANO: cano,
+      ACNT_PRDT_CD: '01',
+      PDNO: code,
+      ORD_DVSN: '00', // 00: 지정가
+      ORD_QTY: String(qty),
+      ORD_UNPR: String(price),
+      EXCG_ID_DVSN_CD: 'NXT',
+    },
+    { headers: { tr_id: TR_ID.buyOnExchange(env) } },
+  );
+
+  return res.data;
+}
+
+// 그날(YYYYMMDD) 넣은 주문 전부와 체결 수량·체결평균가. 잔고는 같은 종목을 여러 신호가 샀을 때 합쳐져 나오므로
+// 신호 매매는 잔고가 아니라 이 주문별 체결을 기준으로 삼는다.
+const MAX_ORDER_PAGES = 20;
+
+export async function inquireDailyOrders(date: string): Promise<DailyOrderItem[]> {
+  const { env, cano } = getKisEnvConfig();
+  const client = await getKisClient();
+
+  let orders: DailyOrderItem[] = [];
+  let fk100 = '';
+  let nk100 = '';
+  let trCont = '';
+
+  for (let page = 0; page < MAX_ORDER_PAGES; page += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await client.get<KisResponseMulti<DailyOrderItem[], unknown>>(
+      'uapi/domestic-stock/v1/trading/inquire-daily-ccld',
+      {
+        params: {
+          CANO: cano,
+          ACNT_PRDT_CD: '01',
+          INQR_STRT_DT: date,
+          INQR_END_DT: date,
+          SLL_BUY_DVSN_CD: '00',
+          INQR_DVSN: '00',
+          PDNO: '',
+          CCLD_DVSN: '00',
+          ORD_GNO_BRNO: '',
+          ODNO: '',
+          INQR_DVSN_3: '00',
+          INQR_DVSN_1: '',
+          EXCG_ID_DVSN_CD: env === 'real' ? 'ALL' : 'KRX',
+          CTX_AREA_FK100: fk100,
+          CTX_AREA_NK100: nk100,
+        },
+        headers: { tr_id: TR_ID.dailyOrders(env), tr_cont: trCont },
+      },
+    );
+    assertKisSuccess(res.data);
+    orders = orders.concat(res.data.output1 || []);
+
+    fk100 = res.data.ctx_area_fk100?.trim() ?? '';
+    nk100 = res.data.ctx_area_nk100?.trim() ?? '';
+    const respTrCont = res.headers.tr_cont;
+    if ((respTrCont !== 'M' && respTrCont !== 'F') || (!fk100 && !nk100)) return orders;
+    trCont = 'N';
+  }
+
+  // 뒤 페이지를 못 읽은 채로 돌려주면 "체결 안 됨"으로 오판한다 - 실패로 드러낸다.
+  throw new Error(`inquireDailyOrders: ${MAX_ORDER_PAGES}페이지를 넘음`);
 }

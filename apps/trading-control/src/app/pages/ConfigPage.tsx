@@ -72,6 +72,7 @@ export function ConfigPage() {
         <Table<TradingConfig>
           headers={[
             { label: '자동매매 전체', targetId: 'autoTradingEnabled', formType: 'check', editable: true },
+            { label: '급등주 매매 (신호 매매와 별개, 바꾸면 다음 세션부터)', targetId: 'surgeStrategyEnabled', formType: 'check', editable: true },
             { label: '외국인/기관 순매수 필터', targetId: 'requireForeignInstitutionNetBuy', formType: 'check', editable: true },
             { label: 'VI 해제 모멘텀 전략', targetId: 'viStrategyEnabled', formType: 'check', editable: true },
             { label: '시가 갭 상승 전략', targetId: 'gapStrategyEnabled', formType: 'check', editable: true },

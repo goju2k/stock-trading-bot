@@ -5,6 +5,7 @@ import { codeCandidatesForBalanceCode, fetchBusinessDay, inquireBalance, placeMa
 import { getKisEnvConfig } from '../kis/env';
 import { nowHHMMSS, todayDateOnly, todayYYYYMMDD } from '../lib/date';
 import { getPrisma } from '../lib/prisma';
+import { signalLedger } from '../signals';
 import {
   TradingRuntime,
   isScannerRunning,
@@ -99,7 +100,12 @@ async function liquidateStalePositions(): Promise<number | undefined> {
   try {
     const { holdings, summary } = await inquireBalance();
     const availableCash = Number(summary?.prvs_rcdl_excc_amt) || 0;
-    const liveHoldings = holdings.filter((h) => Number(h.hldg_qty) > 0);
+    // 신호 매매(src/signals)가 들고 있는 수량은 그쪽 일정대로 팔아야 하므로 뺀다. 매도 주문이 방금 나간 것까지
+    // 포함해 넉넉히 빼므로 덜 파는 쪽으로만 틀릴 수 있다.
+    const reserved = await signalLedger.reservedQty();
+    const liveHoldings = holdings
+      .map((h) => ({ ...h, hldg_qty: String(Number(h.hldg_qty) - (reserved.get(h.pdno) ?? 0)) }))
+      .filter((h) => Number(h.hldg_qty) > 0);
     // 잔고 pdno엔 ETN의 Q 접두어가 없다 - DB 코드와 비교할 땐 toBalanceCode()로 맞춘다.
     const liveCodes = new Set(liveHoldings.map((h) => h.pdno));
 
@@ -219,10 +225,10 @@ export async function openTodaySession() {
 
   if (isBusinessDay) {
     const config = await getTradingConfig();
-    if (config.autoTradingEnabled) {
+    if (config.autoTradingEnabled && config.surgeStrategyEnabled) {
       startAllScanners(session.id, config);
     } else {
-      console.log('[cron] autoTradingEnabled=false - scanners not started');
+      console.log(`[cron] scanners not started (autoTradingEnabled=${config.autoTradingEnabled}, surgeStrategyEnabled=${config.surgeStrategyEnabled})`);
     }
   }
 
@@ -411,8 +417,9 @@ export async function closeTodaySession() {
   const prisma = getPrisma();
   const session = await prisma.tradingSession.findUnique({ where: { sessionDate } });
 
-  if (!session) {
-    console.log('[cron] close skipped - no session record today');
+  // 휴장일은 기록만 있고 연 적이 없다 - 닫을 것도, "세션 종료" 알림도 없다.
+  if (!session?.openedAt) {
+    console.log('[cron] close skipped - no open session today');
     return;
   }
 
@@ -443,6 +450,21 @@ export async function closeTodaySession() {
   console.log(`[cron] session closed (${summary})`);
 }
 
+// 급등주 매매를 쉬는 날인지. 장중에 껐다면 남은 포지션은 12:00 마감까지 정리해야 하므로 쉬는 날로 보지 않는다.
+async function isSurgeIdle() {
+  return !(await getTradingConfig()).surgeStrategyEnabled && TradingRuntime.active().length === 0;
+}
+
+// 크론용 - 급등주 매매가 꺼져 있으면 12:00/12:15 일 마감을 건너뛴다. 이때 세션은 신호 매매의 하루 정리
+// (src/signals/notifier.ts report(), 장 마감 10분 뒤)가 닫는다.
+export async function liquidateSurgeSession() {
+  if (!await isSurgeIdle()) await liquidateTodaySession();
+}
+
+export async function closeSurgeSession() {
+  if (!await isSurgeIdle()) await closeTodaySession();
+}
+
 // 서버 부팅 시 1회 호출. 오늘 세션이 열려있는데(closedAt 없음) 프로세스가 재시작된 경우
 // (배포/크래시) 미종료 watcher와 스캐너 루프를 복구한다. 평범한 재기동(장 시작 전/마감 후)에는
 // 오늘자 열린 세션이 없으니 아무 일도 하지 않는다.
@@ -460,7 +482,7 @@ export async function resumeTodaySessionIfNeeded() {
   // 12:00 일 마감 이후에 재시작되면(청산 크론을 놓친 경우 포함) 스캐너를 도로 살리지 않도록
   // liquidationAt과 별개로 같은 시각 기준을 여기서도 확인한다.
   const config = await getTradingConfig();
-  if (config.autoTradingEnabled && !isScannerRunning() && !session.liquidationAt && nowHHMMSS() < NEW_ENTRY_CUTOFF_HHMMSS) {
+  if (config.autoTradingEnabled && config.surgeStrategyEnabled && !isScannerRunning() && !session.liquidationAt && nowHHMMSS() < NEW_ENTRY_CUTOFF_HHMMSS) {
     startAllScanners(session.id, config);
     console.log(`[cron] scanners resumed for session ${session.id} after restart`);
   }

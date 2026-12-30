@@ -31,6 +31,7 @@ export async function searchGoogleNews(query: string): Promise<NewsItem[]> {
   const res = await axios.get<string>('https://news.google.com/rss/search', {
     params: { q: query, hl: 'ko', gl: 'KR', ceid: 'KR:ko' },
     responseType: 'text',
+    timeout: 7000,
   });
 
   const itemBlocks = res.data.match(/<item>[\s\S]*?<\/item>/g) || [];
